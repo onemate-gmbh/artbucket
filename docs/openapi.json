@@ -2923,7 +2923,8 @@
                               "territory",
                               "channel",
                               "model_release",
-                              "context"
+                              "context",
+                              "not_released"
                             ]
                           },
                           "message": {
@@ -40721,6 +40722,10 @@
                                   "properties": {
                                     "name": {
                                       "type": "string"
+                                    },
+                                    "domain": {
+                                      "description": "onemate fork: the button goes to the organization's own provider of this domain (SSO_BUTTON_DOMAIN)",
+                                      "type": "string"
                                     }
                                   },
                                   "required": [
@@ -60686,7 +60691,8 @@
                               "territory",
                               "channel",
                               "model_release",
-                              "context"
+                              "context",
+                              "not_released"
                             ]
                           },
                           "message": {
