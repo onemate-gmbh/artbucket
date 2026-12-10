@@ -7,6 +7,7 @@ import { hostFontsBackfill } from "@/lib/core/brand";
 import { sendDigests } from "@/lib/core/digest";
 import { rollUp } from "@/lib/core/events";
 import { runAutomations } from "@/lib/core/automations";
+import { runFills } from "@/lib/core/fills";
 import { sweepTokens } from "@/lib/core/oauth";
 import { reprove } from "@/lib/core/reproof";
 import { recheckSites } from "@/lib/core/sites";
@@ -200,6 +201,13 @@ export function scheduleSweep() {
     runAutomations()
       .then(({ fired, delivered, failed }) => (fired || failed) && console.info(`[artbucket] Automations: ${fired} fired, ${delivered} delivered, ${failed} failed`))
       .catch((err) => console.warn("[artbucket] Automations stopped:", err instanceof Error ? err.message : err));
+  // onemate fork: collections kept filled by saved searches (lib/core/fills.ts), on the automations' beat.
+  const fill = () =>
+    runFills()
+      .then(({ added, removed }) => (added || removed) && console.info(`[artbucket] Fills: ${added} assets in, ${removed} out`))
+      .catch((err) => console.warn("[artbucket] Fills stopped:", err instanceof Error ? err.message : err));
   void automate();
+  void fill();
   setInterval(automate, AUTOMATIONS_EVERY_MS).unref();
+  setInterval(fill, AUTOMATIONS_EVERY_MS).unref();
 }
