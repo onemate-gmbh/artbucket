@@ -154,6 +154,13 @@ const schema = z.object({
     .regex(/^[a-z0-9-]+$/)
     .optional(),
   /**
+   * onemate fork (lib/release.ts): the custom field that decides what share
+   * links and portals may hand out, and its values that may (comma-separated).
+   * Unset: everything deliverable may, as upstream.
+   */
+  SHARE_RELEASE_FIELD: z.string().optional(),
+  SHARE_RELEASE_VALUES: z.string().optional(),
+  /**
    * What a request without an API key or a session may do, once the first
    * account exists (before, nothing works). Unset: nothing. See lib/scopes.ts.
    */

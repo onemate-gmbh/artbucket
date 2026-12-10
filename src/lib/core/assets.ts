@@ -32,6 +32,7 @@ import { fontLicense } from "@/lib/font-license";
 import { isDownloadable, isEmpty, RightsInput, type Origin, type Rights } from "@/lib/rights";
 import { hasPreview, isRenderable, parseLink } from "@/lib/preview";
 import { approvesOwn, isReview, STATES, type State } from "@/lib/lifecycle";
+import { releaseGate } from "@/lib/release";
 import { gate } from "@/lib/pool";
 import { MAX_UPLOAD_BYTES, tooLargeToUpload } from "@/lib/filename";
 import { allows, SCOPES, type Scope } from "@/lib/scopes";
@@ -75,6 +76,19 @@ const todaySql = sql`to_char(now() at time zone 'utc', 'YYYY-MM-DD')`;
 export const stateSql = sql<State>`(case when ${assets.deletedAt} is not null then 'deleted' when ${assets.status} = 'active' and ${assets.rights} ->> 'expires' < ${todaySql} then 'expired' else ${assets.status} end)`;
 /** lib/lifecycle.ts deliverable, as SQL. */
 export const deliverableSql = sql`(${stateSql} = 'active' and coalesce(${assets.rights} ->> 'embargo', '') <= ${todaySql})`;
+/** onemate fork: the release gate (lib/release.ts) from the environment; null lets everything deliverable out. */
+export const shareGate = releaseGate(env.SHARE_RELEASE_FIELD, env.SHARE_RELEASE_VALUES);
+/** lib/release.ts released, as SQL: the effective value, own over inherited, as search reads it. */
+export const releasedSql = shareGate
+  ? shareGate.values.length
+    ? sql`((${assets.inherited} || ${assets.fields}) ->> ${shareGate.field}) in (${sql.join(
+        shareGate.values.map((v) => sql`${v}`),
+        sql`, `,
+      )})`
+    : sql`false`
+  : sql`true`;
+/** What share links and portals may hand to people outside: deliverable, and released (onemate fork). */
+export const outwardSql = sql`(${deliverableSql} and ${releasedSql})`;
 /** Not an earlier approved version of something: the library shows a stack's current one. */
 export const notSuperseded = sql`(${assets.stackId} is null or ${assets.current} or ${assets.status} <> 'active' or ${assets.deletedAt} is not null)`;
 

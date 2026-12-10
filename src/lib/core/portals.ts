@@ -24,7 +24,7 @@ import {
 import { auth } from "@/lib/auth";
 import { heldBy, hiddenIn, ipOf, projectById, type Caller } from "@/lib/core/access";
 import { resolveBrand } from "@/lib/core/brands";
-import { deliverableSql, findAsset, getAsset, notSuperseded } from "@/lib/core/assets";
+import { deliverableSql, findAsset, getAsset, notSuperseded, outwardSql } from "@/lib/core/assets";
 import { listUpdates } from "@/lib/core/brand";
 import { brandOfProject } from "@/lib/core/branding";
 import { recordAudit } from "@/lib/core/audit";
@@ -635,11 +635,14 @@ async function open(slug: string, pass: Pass): Promise<{ p: Row; level: Audience
 /** Its URLs signed for the visitor (lib/core/signing.ts): a day at a time, never past the portal's end. */
 const shown = (a: typeof assets.$inferSelect, p: Row) => presentAsset(a, { sign: (id) => pageSig(id, p.expiresAt, byPortal(p.id)), presets: p.presets });
 
-/** The portal's usable assets in `ids` (some of its collections), newest first, narrowed by `q`: its Assets view, and search. */
+/**
+ * The portal's usable assets in `ids` (some of its collections), newest first, narrowed by `q`: its Assets view, and search.
+ * onemate fork: usable is outwardSql, deliverable and released (lib/release.ts), wherever a portal hands out a collection's files.
+ */
 async function portalAssets(p: Row, { ids, q, limit = 60, offset = 0 }: { ids: string[]; q?: string | null; limit?: number; offset?: number }) {
   const tsq = q ? prefixQuery(q) : null;
   const where = and(
-    deliverableSql,
+    outwardSql,
     notSuperseded,
     // An asset only for people added stays theirs, whichever collection it is in.
     eq(assets.private, false),
@@ -677,7 +680,7 @@ export async function viewPortal(
     .from(projects)
     .innerJoin(organizations, eq(organizations.id, projects.organizationId))
     .where(eq(projects.id, p.projectId));
-  const usable = and(deliverableSql, notSuperseded, eq(assets.private, false));
+  const usable = and(outwardSql, notSuperseded, eq(assets.private, false));
   const cols = await db
     .select({
       id: collections.id,
@@ -740,7 +743,7 @@ export async function checkPortalUse(slug: string, pass: Pass, { asset: id, ...u
       and(
         eq(assets.id, id),
         eq(assets.projectId, p.projectId),
-        deliverableSql,
+        outwardSql,
         notSuperseded,
         eq(assets.private, false),
         sql`exists (select 1 from ${collectionAssets} ca join ${portalCollections} pc on pc.collection_id = ca.collection_id where ca.asset_id = ${assets.id} and pc.portal_id = ${p.id})`,
@@ -1081,7 +1084,7 @@ export async function portalUpdates(slug: string, pass: Pass, brandSlug?: string
   if (!brand) throw new AssetError("not_found", "That brand isn't in this portal");
   const updates = await listUpdates(brand.id);
   const ids = [...new Set(updates.flatMap((u) => u.image ?? []))];
-  const rows = ids.length ? await db.select().from(assets).where(and(inArray(assets.id, ids), eq(assets.projectId, p.projectId), deliverableSql)) : [];
+  const rows = ids.length ? await db.select().from(assets).where(and(inArray(assets.id, ids), eq(assets.projectId, p.projectId), outwardSql)) : [];
   const media = Object.fromEntries(rows.map((a) => [a.id, shown(a, p)]));
   // A publish's picture shows while it may be used, like any other.
   return { data: updates.map((u) => ({ ...u, image: u.image && media[u.image] ? u.image : null })), media };
@@ -1116,7 +1119,7 @@ export async function publicPortalsShowing(ws: string, assetId: string) {
     db
       .select({ id: assets.id, current: sql<boolean>`${notSuperseded}` })
       .from(assets)
-      .where(and(eq(assets.id, assetId), eq(assets.projectId, ws), deliverableSql)),
+      .where(and(eq(assets.id, assetId), eq(assets.projectId, ws), outwardSql)),
   ]);
   if (!rows.length || !asset) return [];
   const inCollections = asset.current

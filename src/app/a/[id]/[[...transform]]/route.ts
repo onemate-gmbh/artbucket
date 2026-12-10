@@ -4,7 +4,7 @@ import { callerFrom } from "@/lib/core/access";
 import { signatureOf } from "@/lib/core/signing";
 import { signerOpen } from "@/lib/core/signers";
 import { suspendedIn } from "@/lib/core/suspension";
-import { downloadAsset, findAsset, getAsset } from "@/lib/core/assets";
+import { downloadAsset, findAsset, getAsset, shareGate } from "@/lib/core/assets";
 import { AssetError } from "@/lib/core/errors";
 import { renderAsset } from "@/lib/core/renditions";
 import { countTraffic } from "@/lib/core/usage";
@@ -12,6 +12,7 @@ import { record, referrerOf, who } from "@/lib/core/events";
 import type { Surface } from "@/lib/insights";
 import { deliverable, maxAge, retired, STATE_LABEL } from "@/lib/lifecycle";
 import { hasPreview } from "@/lib/preview";
+import { released } from "@/lib/release";
 import { getStream, originalKey } from "@/lib/storage";
 import { disposition, savedName } from "@/lib/filename";
 import { splitLink } from "@/lib/asset-url";
@@ -69,7 +70,8 @@ export async function GET(req: Request, { params }: Ctx) {
     const open = deliverable(asset);
     const sig = open && !asset.public && !off ? signatureOf(asset.id, s) : null;
     // Handed out by a portal or a share link: only while it is open, and its feature on (lib/core/signers.ts).
-    const until = sig && (!sig.by || (await signerOpen(sig.by))) ? sig.until : null;
+    // onemate fork: what they hand out leaves only while released too (lib/release.ts), so a URL signed before it went `intern` stops here.
+    const until = sig && (!sig.by || ((await signerOpen(sig.by)) && released(asset, shareGate))) ? sig.until : null;
     let cache: string;
     // Who it went to, for Insights (lib/core/events.ts): a kind, never a name or an address.
     let by: { surface: Surface } & ReturnType<typeof who> = { surface: "public", ...who(null) };

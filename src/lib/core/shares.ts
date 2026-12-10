@@ -3,7 +3,7 @@ import { withName } from "@/lib/asset-url";
 import { db } from "@/lib/db";
 import { assets, collectionAssets, collections, projects, shareLinks, type ShareKind } from "@/lib/db/schema";
 import { hiddenIn, projectById, type Caller } from "@/lib/core/access";
-import { createUploadTicket, deliverableSql, finalizeUpload, getAsset, notSuperseded } from "@/lib/core/assets";
+import { createUploadTicket, finalizeUpload, getAsset, notSuperseded, outwardSql } from "@/lib/core/assets";
 import { recordAudit } from "@/lib/core/audit";
 import { featureOn, requireFeature } from "@/lib/core/features";
 import { checkLimit } from "@/lib/core/usage";
@@ -249,16 +249,16 @@ export async function viewShare(token: string, password: string | null, { limit 
     look,
   };
   if (link.kind === "upload") return { share: meta, data: [], total: 0 };
-  // Only what may be used: approved, unexpired, out of embargo, and a stack's current version.
+  // Only what may be used: approved, unexpired, out of embargo, released (onemate fork, lib/release.ts), and a stack's current version.
   // A link to one version serves whichever is current now, so it never hands out the wrong one.
   const where = link.assetId
     ? and(
-        deliverableSql,
+        outwardSql,
         notSuperseded,
         sql`(${assets.id} = ${link.assetId} or ${assets.stackId} = (select a.stack_id from ${assets} a where a.id = ${link.assetId}))`,
       )
     : and(
-        deliverableSql,
+        outwardSql,
         notSuperseded,
         // An asset only for people added stays theirs, whichever collection it is in.
         eq(assets.private, false),
