@@ -173,7 +173,8 @@ async function portalRoute(req: NextRequest, target: Target, init?: { request: {
     return res;
   }
   const where = home && portalRedirect(home, asked ? { host, slug } : { slug });
-  if (where) return new NextResponse(null, { status: 308, headers: { Location: `${where}${rest}${search}` } });
+  // onemate fork: a renamed portal's old /p/ slug redirects to a path; a Location header must be absolute here.
+  if (where) return new NextResponse(null, { status: 308, headers: { Location: new URL(`${where}${rest}${search}`, `${https ? "https" : "http"}://${host}`).href } });
   if (!asked) return null;
   const url = req.nextUrl.clone();
   // A path a live build holds is its files (lib/core/sites.ts); a site that is all build, every path. Only here, on the site's own host.
