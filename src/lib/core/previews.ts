@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -12,6 +12,7 @@ import { fetchPublic } from "@/lib/fetch-public";
 import { parseLink, RENDERABLE } from "@/lib/preview";
 import { gate } from "@/lib/pool";
 import { MAX_BUFFER_BYTES } from "@/lib/filename";
+import { flipDegrees, isRaw } from "@/lib/raw";
 import { getHead, getObject, originalKey, presignGet, previewKey, putObject } from "@/lib/storage";
 import { INFLATE_LIMIT, unzip } from "@/lib/zip";
 
@@ -30,6 +31,8 @@ import { INFLATE_LIMIT, unzip } from "@/lib/zip";
  *   EPS                         its TIFF preview header
  *   video                       one frame, via ffmpeg when it is installed;
  *                               past MAX_BUFFER_BYTES read by ffmpeg straight from storage
+ *   camera RAW (DNG, CR2, CR3,  the JPEG the camera embedded, via LibRaw's
+ *   NEF, ARW, RAF, ORF, RW2 …)  simple_dcraw when it is installed (libraw-tools)
  *   Figma, Google Docs,         the service's own thumbnail, for files shared
  *   Sheets, Slides, Drive       by link (they are kept as links)
  *   InDesign, AI, anything      a thumbnail in its XMP, the last resort
@@ -42,7 +45,7 @@ import { INFLATE_LIMIT, unzip } from "@/lib/zip";
  * What these extractors can do. Bump it when they learn a format, and the
  * backfill gives files looked at by an older version another look.
  */
-const VERSION = 1;
+const VERSION = 2;
 
 /** What goes in `probe` for a file that isn't a web image. */
 export type Probe = {
@@ -116,6 +119,8 @@ export async function backfillPreviews() {
     // Marked looked at before it is: a file that takes the process down with it is not tried again on every boot.
     const mark = (version: number) => sql`jsonb_set(coalesce(${assets.probe}, '{}'::jsonb), '{previews}', to_jsonb(${version}::int))`;
     await db.update(assets).set({ probe: mark(VERSION) }).where(eq(assets.id, r.id));
+    // One with a still keeps it: what an extractor learns is a format that had none (onemate fork).
+    if (r.probe?.preview) continue;
     try {
       const key = originalKey(r.sha256);
       // Too big to read whole: its start, and ffmpeg reads the rest from storage (a video's frame).
@@ -146,6 +151,8 @@ async function still(bytes: Buffer, mime: string): Promise<Still | null> {
   if (bytes.readUInt32BE(0) === 0xd0cf11e0) return office(bytes);
   if (bytes.readUInt32BE(0) === 0xc5d0d3c6) return eps(bytes) ?? xmpThumbnail(bytes);
   if (isHeic(bytes)) return decode("heic", bytes);
+  // Not a web image, so a TIFF here is a camera's (DNG, CR2, NEF, ARW, …): what fails LibRaw may still carry XMP.
+  if (isRaw(bytes, mime)) return (await raw(bytes).catch(() => null)) ?? xmpThumbnail(bytes);
   if (mime.startsWith("video/") || isVideo(bytes)) return video(bytes);
   return xmpThumbnail(bytes);
 }
@@ -295,6 +302,27 @@ async function frame(input: string): Promise<Still | null> {
   if (!png?.length) return null;
   const { width = 0, height = 0 } = await sharp(png).metadata();
   return { image: sharp(png), size: { width, height } };
+}
+
+/**
+ * The JPEG (or bitmap) a camera embeds in its RAW, full size on most bodies,
+ * turned as the camera was held. Optional: without libraw-tools, RAW shows as
+ * its type. Demosaicing the sensor data itself is left out: slow, and the
+ * camera's own rendering is what the photographer saw.
+ */
+async function raw(bytes: Buffer): Promise<Still | null> {
+  return inTemp(bytes, "photo.raw", async (input, dir) => {
+    const done = await run(["simple_dcraw"], ["-e", input], "camera RAW will show as its type");
+    if (done === null) return null;
+    const names = (await readdir(dir)).filter((n) => n.startsWith("photo.raw.thumb."));
+    if (!names.length) return null;
+    const thumb = await readFile(join(dir, names[0]));
+    const info = (await run(["raw-identify"], ["-v", input], "camera RAW previews keep the camera's orientation").catch(() => null))?.toString("latin1") ?? "";
+    const turn = flipDegrees(Number(/Image flip:\s*(\d+)/.exec(info)?.[1] ?? 0));
+    // Turned into new pixels: store() turns by EXIF again, and the bitmap carries none.
+    const image = await sharp(thumb, LENIENT).rotate(turn).png().toBuffer();
+    return { image: sharp(image) };
+  });
 }
 
 /**

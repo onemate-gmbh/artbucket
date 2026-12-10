@@ -28,6 +28,6 @@ test("a PSD's composite comes back with its size", async () => {
 
 test("a file the decoder chokes on yields no preview, and the server goes on", async () => {
   const heic = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypheic"), Buffer.alloc(64, 7)]);
-  assert.deepEqual(await previewOf(heic, "image/heic"), { previews: 1 });
-  assert.deepEqual(await previewOf(Buffer.from("%PDF-1.4 nothing else"), "application/pdf"), { previews: 1 });
+  assert.deepEqual(await previewOf(heic, "image/heic"), { previews: 2 });
+  assert.deepEqual(await previewOf(Buffer.from("%PDF-1.4 nothing else"), "application/pdf"), { previews: 2 });
 });
