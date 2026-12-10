@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fileTypeBadge, formatBytes, MAX_UPLOAD_BYTES, tooLargeToUpload, truncateFilename } from "./filename.ts";
+import { fileTypeBadge, formatBytes, MAX_BUFFER_BYTES, MAX_PUT_BYTES, MAX_UPLOAD_BYTES, partSize, tooLargeToUpload, truncateFilename } from "./filename.ts";
 
 test("short names are left alone", () => {
   assert.equal(truncateFilename("hero.png"), "hero.png");
@@ -90,6 +90,17 @@ test("a file is saved as the asset's name, with the extension of its bytes", asy
 });
 
 test("an upload past the limit says so in MB or GB, not bytes", () => {
-  assert.equal(tooLargeToUpload(MAX_UPLOAD_BYTES), null);
-  assert.equal(tooLargeToUpload(1.2 * 1024 ** 3), "Files up to 512 MB; this one is 1.2 GB");
+  assert.equal(tooLargeToUpload(MAX_PUT_BYTES), null);
+  assert.equal(tooLargeToUpload(6.2 * 1024 ** 3), "Files up to 5.0 GB; this one is 6.2 GB");
+  // The API takes more, in parts.
+  assert.equal(tooLargeToUpload(6.2 * 1024 ** 3, MAX_UPLOAD_BYTES), null);
+  assert.equal(tooLargeToUpload(51 * 1024 ** 3, MAX_UPLOAD_BYTES), "Files up to 50.0 GB; this one is 51.0 GB");
+});
+
+test("a file past one PUT goes up in parts of 512 MiB, within S3's 10,000", () => {
+  assert.equal(partSize(15 * 1024 ** 3), MAX_BUFFER_BYTES);
+  assert.equal(Math.ceil((15 * 1024 ** 3) / partSize(15 * 1024 ** 3)), 30);
+  assert.ok(Math.ceil(MAX_UPLOAD_BYTES / partSize(MAX_UPLOAD_BYTES)) <= 10_000);
+  assert.ok(Math.ceil((10 * 1024 ** 4) / partSize(10 * 1024 ** 4)) <= 10_000);
+  assert.equal(partSize(10 * 1024 ** 4) % 1024 ** 2, 0);
 });

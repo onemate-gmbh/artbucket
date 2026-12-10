@@ -176,7 +176,7 @@ export function openapi(serverUrl: string) {
         post: op({
           summary: "Create a presigned upload",
           scope: "propose",
-          description: "PUT the bytes to `uploadUrl`, then promote with POST /api/v1/assets.",
+          description: "PUT the bytes to `uploadUrl` (over 5 GB: each part to its URL in `parts`), then promote with POST /api/v1/assets.",
           body: S.CreateUpload,
           ok: [200, "An upload ticket", S.UploadTicket],
         }),

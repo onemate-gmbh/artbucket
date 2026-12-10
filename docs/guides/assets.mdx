@@ -25,8 +25,11 @@ Step 3 hashes what arrived. The same bytes uploaded twice are one asset
 the server fetch it; a Figma or Google Docs link is kept as the link and shows
 as its embed.
 
-Files go up to 512 MB each. A bigger one is refused at step 1, before any
-bytes move, with `413 too_large`.
+Files go up to 50 GB each through the API, 5 GB from the browser. Over 5 GB,
+the ticket holds `parts`: PUT each part of `parts.size` bytes to its URL, then
+promote as usual. A bigger file is refused at step 1, before any bytes move,
+with `413 too_large`. A file over 512 MB is never held in memory: it is hashed
+as a stream and copied in storage; a video still gets its frame.
 
 On ingest, EXIF, IPTC and XMP are read (title, caption, creator, copyright,
 camera), embedded keywords become tags, and C2PA Content Credentials say how

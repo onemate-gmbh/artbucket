@@ -155,7 +155,7 @@ sweeper is safe twice. The rate limit counts per pod, so each allows
 `RATE_LIMIT` requests a minute on its own.
 
 It asks for half a CPU and 1 GiB, and may use up to 4 GiB: an upload of up to
-512 MB is buffered while its previews are made.
+512 MB is buffered while its previews are made (a bigger one is streamed).
 
 ## Your own overlay
 

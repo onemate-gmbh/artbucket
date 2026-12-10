@@ -93,9 +93,24 @@ export function formatBytes(n: number): string {
   return `${i > 0 && n < 100 ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
 }
 
-/** The largest file one upload takes: a single PUT, and finalize reads it whole. */
-export const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
+/**
+ * The largest file one upload takes. Up to MAX_PUT_BYTES it goes up in one
+ * signed PUT, past that in parts (lib/core/assets.ts createUploadTicket).
+ * Finalize reads a file whole only up to MAX_BUFFER_BYTES; a bigger one is
+ * hashed as a stream and copied in storage, never held in memory.
+ */
+export const MAX_UPLOAD_BYTES = 50 * 1024 ** 3;
+/** One signed PUT: S3's own limit for a single write. A browser upload is one PUT, so this is its limit. */
+export const MAX_PUT_BYTES = 5 * 1024 ** 3;
+/** What finalize reads into memory to hash, probe and preview; past it, a file is streamed. */
+export const MAX_BUFFER_BYTES = 512 * 1024 * 1024;
 
-/** Why a file is too big to upload, in units a person reads; null when it isn't. */
-export const tooLargeToUpload = (size: number) =>
-  size > MAX_UPLOAD_BYTES ? `Files up to ${formatBytes(MAX_UPLOAD_BYTES)}; this one is ${formatBytes(size)}` : null;
+/**
+ * The part size for a file past one PUT: 512 MiB, or more to stay within
+ * S3's 10,000 parts. A client holds at most a part at a time, or streams it.
+ */
+export const partSize = (size: number) => Math.max(MAX_BUFFER_BYTES, Math.ceil(size / 10_000 / 1024 ** 2) * 1024 ** 2);
+
+/** Why a file is too big to upload (by default in one PUT, as a browser does), in units a person reads; null when it isn't. */
+export const tooLargeToUpload = (size: number, max = MAX_PUT_BYTES) =>
+  size > max ? `Files up to ${formatBytes(max)}; this one is ${formatBytes(size)}` : null;

@@ -11,7 +11,8 @@ import { assets } from "@/lib/db/schema";
 import { fetchPublic } from "@/lib/fetch-public";
 import { parseLink, RENDERABLE } from "@/lib/preview";
 import { gate } from "@/lib/pool";
-import { getObject, originalKey, previewKey, putObject } from "@/lib/storage";
+import { MAX_BUFFER_BYTES } from "@/lib/filename";
+import { getHead, getObject, originalKey, presignGet, previewKey, putObject } from "@/lib/storage";
 import { INFLATE_LIMIT, unzip } from "@/lib/zip";
 
 /**
@@ -27,7 +28,8 @@ import { INFLATE_LIMIT, unzip } from "@/lib/zip";
  *   Sketch, XD, Keynote, pptx,  the preview image the app zipped in with it
  *   .fig, Procreate
  *   EPS                         its TIFF preview header
- *   video                       one frame, via ffmpeg when it is installed
+ *   video                       one frame, via ffmpeg when it is installed;
+ *                               past MAX_BUFFER_BYTES read by ffmpeg straight from storage
  *   Figma, Google Docs,         the service's own thumbnail, for files shared
  *   Sheets, Slides, Drive       by link (they are kept as links)
  *   InDesign, AI, anything      a thumbnail in its XMP, the last resort
@@ -69,17 +71,32 @@ export async function previewOf(bytes: Buffer, mime: string): Promise<Probe> {
   return { previews: VERSION, ...(await derive(bytes, mime)) };
 }
 
-async function derive(bytes: Buffer, mime: string): Promise<Omit<Probe, "previews">> {
+/**
+ * The same for a file too big to read whole (past MAX_BUFFER_BYTES), stored
+ * at `key`, of which `head` is the start: a video's frame, which ffmpeg reads
+ * from storage by range. Anything else that big goes without a preview.
+ */
+export async function previewOfStored(key: string, head: Buffer, mime: string): Promise<Probe> {
+  return { previews: VERSION, ...(await derive(head, mime, key)) };
+}
+
+async function derive(bytes: Buffer, mime: string, key?: string): Promise<Omit<Probe, "previews">> {
   try {
-    if (mime === "text/uri-list") return await link(bytes.toString("utf8").trim());
-    if (isLottie(bytes, mime)) return { lottie: true };
-    const found = await still(bytes, mime);
+    if (!key && mime === "text/uri-list") return await link(bytes.toString("utf8").trim());
+    if (!key && isLottie(bytes, mime)) return { lottie: true };
+    const found = key ? await storedStill(bytes, mime, key) : await still(bytes, mime);
     if (!found) return {};
     return { preview: await store(found.image), ...found.size };
   } catch (err) {
     console.warn(`[artbucket] No preview for a ${mime} file:`, err instanceof Error ? err.message : err);
     return {};
   }
+}
+
+/** A still for a file read only from storage: a video's frame, ffmpeg reading it by range. */
+async function storedStill(head: Buffer, mime: string, key: string): Promise<Still | null> {
+  if (!(mime.startsWith("video/") || isVideo(head))) return null;
+  return frame(await presignGet(key));
 }
 
 /**
@@ -90,7 +107,7 @@ async function derive(bytes: Buffer, mime: string): Promise<Omit<Probe, "preview
  */
 export async function backfillPreviews() {
   const rows = await db
-    .select({ id: assets.id, sha256: assets.sha256, mime: assets.mime, probe: assets.probe })
+    .select({ id: assets.id, sha256: assets.sha256, mime: assets.mime, size: assets.size, probe: assets.probe })
     .from(assets)
     .where(
       sql`${assets.mime} !~ ${RENDERABLE.source} and coalesce((${assets.probe} ->> 'previews')::int, 0) < ${VERSION}`,
@@ -100,7 +117,10 @@ export async function backfillPreviews() {
     const mark = (version: number) => sql`jsonb_set(coalesce(${assets.probe}, '{}'::jsonb), '{previews}', to_jsonb(${version}::int))`;
     await db.update(assets).set({ probe: mark(VERSION) }).where(eq(assets.id, r.id));
     try {
-      const probe = { ...r.probe, ...(await previewOf(await getObject(originalKey(r.sha256)), r.mime)) };
+      const key = originalKey(r.sha256);
+      // Too big to read whole: its start, and ffmpeg reads the rest from storage (a video's frame).
+      const found = r.size > MAX_BUFFER_BYTES ? await previewOfStored(key, await getHead(key, 64 * 1024), r.mime) : await previewOf(await getObject(key), r.mime);
+      const probe = { ...r.probe, ...found };
       const size = probe.width && probe.height ? { width: probe.width, height: probe.height } : {};
       await db.update(assets).set({ probe, ...size }).where(eq(assets.id, r.id));
     } catch (err) {
@@ -262,16 +282,19 @@ const isVideo = (bytes: Buffer) =>
  */
 async function video(bytes: Buffer): Promise<Still | null> {
   // A file, not a pipe: an MP4 whose index is at the end can't be read from a stream.
-  return inTemp(bytes, "video", async (input) => {
-    const frame = await run(
-      ["ffmpeg"],
-      ["-v", "error", "-i", input, "-vf", "thumbnail", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"],
-      "videos will have no thumbnails",
-    );
-    if (!frame?.length) return null;
-    const { width = 0, height = 0 } = await sharp(frame).metadata();
-    return { image: sharp(frame), size: { width, height } };
-  });
+  return inTemp(bytes, "video", frame);
+}
+
+/** The frame, from a path or a URL ffmpeg can seek in by range (a file too big to read whole, in storage). */
+async function frame(input: string): Promise<Still | null> {
+  const png = await run(
+    ["ffmpeg"],
+    ["-v", "error", "-i", input, "-vf", "thumbnail", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"],
+    "videos will have no thumbnails",
+  );
+  if (!png?.length) return null;
+  const { width = 0, height = 0 } = await sharp(png).metadata();
+  return { image: sharp(png), size: { width, height } };
 }
 
 /**

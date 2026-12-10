@@ -683,7 +683,14 @@ export const Listing = z.object({
 
 export const UploadTicket = z.object({
   token: uuid,
-  uploadUrl: z.url().describe("PUT the bytes here, with the same Content-Type"),
+  uploadUrl: z.url().describe("PUT the bytes here, with the same Content-Type. With `parts`: the first part's URL"),
+  parts: z
+    .object({
+      size: z.number().int().positive().describe("Bytes per part; the last part takes the rest"),
+      urls: z.array(z.url()).describe("PUT bytes [i * size, (i + 1) * size) to urls[i], with the same Content-Type"),
+    })
+    .optional()
+    .describe("A file over 5 GB goes up in parts: PUT each, then promote as usual"),
   expiresIn: z.number().int(),
 });
 

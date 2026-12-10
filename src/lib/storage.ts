@@ -1,15 +1,23 @@
+import { createHash } from "node:crypto";
 import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
   CreateBucketCommand,
+  CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetBucketLifecycleConfigurationCommand,
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
+  ListMultipartUploadsCommand,
   ListObjectsV2Command,
+  ListPartsCommand,
   PutBucketCorsCommand,
   PutBucketLifecycleConfigurationCommand,
   PutObjectCommand,
   S3Client,
+  UploadPartCommand,
+  UploadPartCopyCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { env } from "@/lib/env";
@@ -77,6 +85,114 @@ export async function presignPut(key: string, contentType: string, contentLength
     new PutObjectCommand({ Bucket: BUCKET, Key: key, ContentType: contentType, ContentLength: contentLength }),
     { expiresIn },
   );
+}
+
+/**
+ * A file past one PUT goes up in parts: a multipart upload at `key`, and a
+ * signed PUT for each part with its length signed in, so the parts add up to
+ * the size claimed. The upload id stays in storage: completeParts finds it by
+ * the key. Each URL is good for `expiresIn` from now, the last part's too.
+ */
+export async function presignParts(key: string, contentType: string, size: number, partSize: number, expiresIn: number) {
+  const { UploadId } = await s3.send(new CreateMultipartUploadCommand({ Bucket: BUCKET, Key: key, ContentType: contentType }));
+  const n = Math.ceil(size / partSize);
+  return Promise.all(
+    Array.from({ length: n }, (_, i) =>
+      getSignedUrl(
+        signer,
+        new UploadPartCommand({
+          Bucket: BUCKET,
+          Key: key,
+          UploadId,
+          PartNumber: i + 1,
+          ContentLength: i < n - 1 ? partSize : size - partSize * (n - 1),
+        }),
+        { expiresIn },
+      ),
+    ),
+  );
+}
+
+/**
+ * Join the parts uploaded at `key` into its object and return its size; null
+ * when no upload in parts is open there, or a part is missing in between.
+ * A missing last part makes the object short: the caller compares sizes.
+ */
+export async function completeParts(key: string): Promise<number | null> {
+  const open = await s3.send(new ListMultipartUploadsCommand({ Bucket: BUCKET, Prefix: key }));
+  const upload = open.Uploads?.find((u) => u.Key === key && u.UploadId);
+  if (!upload) return null;
+  const parts: { PartNumber: number; ETag: string }[] = [];
+  let marker: string | undefined;
+  do {
+    const page = await s3.send(new ListPartsCommand({ Bucket: BUCKET, Key: key, UploadId: upload.UploadId, PartNumberMarker: marker }));
+    for (const p of page.Parts ?? []) if (p.PartNumber && p.ETag) parts.push({ PartNumber: p.PartNumber, ETag: p.ETag });
+    marker = page.IsTruncated ? page.NextPartNumberMarker : undefined;
+  } while (marker);
+  parts.sort((a, b) => a.PartNumber - b.PartNumber);
+  if (!parts.length || parts.some((p, i) => p.PartNumber !== i + 1)) return null;
+  await s3.send(
+    new CompleteMultipartUploadCommand({ Bucket: BUCKET, Key: key, UploadId: upload.UploadId, MultipartUpload: { Parts: parts } }),
+  );
+  return sizeOf(key);
+}
+
+/** The sha256 of an object, read as a stream: a file of any size, never whole in memory. */
+export async function hashObject(key: string) {
+  const res = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: key }));
+  const hash = createHash("sha256");
+  for await (const chunk of res.Body as AsyncIterable<Uint8Array>) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+/** The first `length` bytes of an object (all of it when shorter). */
+export async function getHead(key: string, length: number) {
+  const res = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: key, Range: `bytes=0-${length - 1}` }));
+  return Buffer.from(await res.Body!.transformToByteArray());
+}
+
+/** A GET the server's own tools (ffmpeg) can read an object from, by range. */
+export function presignGet(key: string, expiresIn = 3600) {
+  return getSignedUrl(s3, new GetObjectCommand({ Bucket: BUCKET, Key: key }), { expiresIn });
+}
+
+/** The size of a part when storage copies an object in parts. */
+const COPY_PART = 256 * 1024 * 1024;
+
+/**
+ * Copy an object of `size` bytes inside storage, in parts of COPY_PART, a
+ * few at once: no byte passes through the server, and each request is short
+ * (one CopyObject of gigabytes would sit silent past the socket timeout).
+ */
+export async function copyObject(from: string, to: string, contentType: string, size: number) {
+  const { UploadId } = await s3.send(new CreateMultipartUploadCommand({ Bucket: BUCKET, Key: to, ContentType: contentType }));
+  try {
+    const n = Math.max(1, Math.ceil(size / COPY_PART));
+    const parts: { PartNumber: number; ETag: string }[] = new Array(n);
+    let next = 0;
+    const worker = async () => {
+      while (next < n) {
+        const i = next++;
+        const end = Math.min(size, (i + 1) * COPY_PART) - 1;
+        const res = await s3.send(
+          new UploadPartCopyCommand({
+            Bucket: BUCKET,
+            Key: to,
+            UploadId,
+            PartNumber: i + 1,
+            CopySource: `${BUCKET}/${from}`,
+            CopySourceRange: `bytes=${i * COPY_PART}-${end}`,
+          }),
+        );
+        parts[i] = { PartNumber: i + 1, ETag: res.CopyPartResult!.ETag! };
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, n) }, worker));
+    await s3.send(new CompleteMultipartUploadCommand({ Bucket: BUCKET, Key: to, UploadId, MultipartUpload: { Parts: parts } }));
+  } catch (err) {
+    await s3.send(new AbortMultipartUploadCommand({ Bucket: BUCKET, Key: to, UploadId })).catch(() => {});
+    throw err;
+  }
 }
 
 export async function getObject(key: string) {

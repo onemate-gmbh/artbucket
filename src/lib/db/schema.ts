@@ -60,7 +60,8 @@ export const assets = pgTable(
     sha256: text("sha256").notNull(),
     filename: text("filename").notNull(),
     mime: text("mime").notNull(),
-    size: integer("size").notNull(),
+    // bigint: an upload passes 2 GB (onemate fork, lib/filename.ts MAX_UPLOAD_BYTES).
+    size: bigint("size", { mode: "number" }).notNull(),
     /** Only people with a grant on it (or a collection it is in) and admins see it (lib/access.ts). */
     private: boolean("private").notNull().default(false),
     /**

@@ -38,7 +38,7 @@
     "/api/v1/uploads": {
       "post": {
         "summary": "Create a presigned upload",
-        "description": "PUT the bytes to `uploadUrl`, then promote with POST /api/v1/assets.\n\nScope: `propose`.",
+        "description": "PUT the bytes to `uploadUrl` (over 5 GB: each part to its URL in `parts`), then promote with POST /api/v1/assets.\n\nScope: `propose`.",
         "x-scope": "propose",
         "requestBody": {
           "required": true,
@@ -60,7 +60,7 @@
                   "size": {
                     "type": "integer",
                     "exclusiveMinimum": 0,
-                    "maximum": 536870912
+                    "maximum": 53687091200
                   }
                 },
                 "required": [
@@ -88,7 +88,32 @@
                     "uploadUrl": {
                       "type": "string",
                       "format": "uri",
-                      "description": "PUT the bytes here, with the same Content-Type"
+                      "description": "PUT the bytes here, with the same Content-Type. With `parts`: the first part's URL"
+                    },
+                    "parts": {
+                      "description": "A file over 5 GB goes up in parts: PUT each, then promote as usual",
+                      "type": "object",
+                      "properties": {
+                        "size": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Bytes per part; the last part takes the rest"
+                        },
+                        "urls": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "description": "PUT bytes [i * size, (i + 1) * size) to urls[i], with the same Content-Type"
+                        }
+                      },
+                      "required": [
+                        "size",
+                        "urls"
+                      ],
+                      "additionalProperties": false
                     },
                     "expiresIn": {
                       "type": "integer",
@@ -49154,7 +49179,7 @@
                   "size": {
                     "type": "integer",
                     "exclusiveMinimum": 0,
-                    "maximum": 536870912
+                    "maximum": 53687091200
                   }
                 },
                 "required": [
@@ -49182,7 +49207,32 @@
                     "uploadUrl": {
                       "type": "string",
                       "format": "uri",
-                      "description": "PUT the bytes here, with the same Content-Type"
+                      "description": "PUT the bytes here, with the same Content-Type. With `parts`: the first part's URL"
+                    },
+                    "parts": {
+                      "description": "A file over 5 GB goes up in parts: PUT each, then promote as usual",
+                      "type": "object",
+                      "properties": {
+                        "size": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "Bytes per part; the last part takes the rest"
+                        },
+                        "urls": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "description": "PUT bytes [i * size, (i + 1) * size) to urls[i], with the same Content-Type"
+                        }
+                      },
+                      "required": [
+                        "size",
+                        "urls"
+                      ],
+                      "additionalProperties": false
                     },
                     "expiresIn": {
                       "type": "integer",

@@ -17,7 +17,7 @@ import { checkLimit, claimStorage, limitsOf, uncountRenditions } from "@/lib/cor
 import { repoint } from "@/lib/core/versions";
 import { collectionScope, reach } from "@/lib/access";
 import { can, needs, type Action } from "@/lib/permissions";
-import { linkTitle, previewOf } from "@/lib/core/previews";
+import { linkTitle, previewOf, previewOfStored } from "@/lib/core/previews";
 import { assetLink } from "@/lib/asset-url";
 import { env } from "@/lib/env";
 import { fetchPublic, FetchError } from "@/lib/fetch-public";
@@ -34,18 +34,23 @@ import { hasPreview, isRenderable, parseLink } from "@/lib/preview";
 import { approvesOwn, isReview, STATES, type State } from "@/lib/lifecycle";
 import { releaseGate } from "@/lib/release";
 import { gate } from "@/lib/pool";
-import { MAX_UPLOAD_BYTES, tooLargeToUpload } from "@/lib/filename";
+import { MAX_BUFFER_BYTES, MAX_PUT_BYTES, MAX_UPLOAD_BYTES, partSize, tooLargeToUpload } from "@/lib/filename";
 import { allows, SCOPES, type Scope } from "@/lib/scopes";
 import { normalizeTags, prefixQuery } from "@/lib/search";
 import { FITS, FORMATS, isVector, MAX_DIMENSION, PRESETS, SIZES } from "@/lib/transform";
 import { buildXmp, embedXmp, writesXmp } from "@/lib/xmp";
 import {
   BYTES_LOCK,
+  completeParts,
+  copyObject,
   deleteObject,
   ensureBucket,
+  getHead,
   getObject,
   getStream,
+  hashObject,
   originalKey,
+  presignParts,
   presignPut,
   putObject,
   sizeOf,
@@ -142,9 +147,15 @@ export { MAX_UPLOAD_BYTES };
 
 export type UploadTicket = {
   token: string;
+  /** One PUT of the whole file; for a file past MAX_PUT_BYTES, the first of `parts.urls` (a whole file PUT there is refused: its length is signed). */
   uploadUrl: string;
+  /** A file past MAX_PUT_BYTES: PUT bytes [i * size, (i + 1) * size) of the file to urls[i], then finalize as usual. */
+  parts?: { size: number; urls: string[] };
   expiresIn: number;
 };
+
+/** How long the part URLs are good for: the last part starts long after the first. */
+const PARTS_EXPIRE = 12 * 3600;
 
 /**
  * Step 1: hand the browser a presigned PUT straight to object storage. The
@@ -156,12 +167,18 @@ export async function createUploadTicket(
   caller: Pick<Caller, "project">,
   input: { filename: string; mime: string; size: number },
 ): Promise<UploadTicket> {
-  const big = tooLargeToUpload(input.size);
+  const big = tooLargeToUpload(input.size, MAX_UPLOAD_BYTES);
   if (big) throw new AssetError("too_large", big);
   await checkLimit(caller.project.organizationId, "storage", { adding: input.size });
   await ensureBucket();
   const token = randomUUID();
-  const uploadUrl = await presignPut(stagingKey(caller.project.id, token), input.mime, input.size);
+  const key = stagingKey(caller.project.id, token);
+  if (input.size > MAX_PUT_BYTES) {
+    const size = partSize(input.size);
+    const urls = await presignParts(key, input.mime, input.size, size, PARTS_EXPIRE);
+    return { token, uploadUrl: urls[0], parts: { size, urls }, expiresIn: PARTS_EXPIRE };
+  }
+  const uploadUrl = await presignPut(key, input.mime, input.size);
   return { token, uploadUrl, expiresIn: 900 };
 }
 
@@ -172,16 +189,27 @@ export async function createUploadTicket(
  * client - a client-supplied digest would let anyone claim an existing asset by
  * guessing its hash.
  *
- * ponytail: buffers the whole object to hash and probe it, bounded by
- * MAX_UPLOAD_BYTES (checked first). The probes, XMP, C2PA and previews all read
- * a Buffer; streaming means teaching them to read ranges. So uploads take
- * turns by size (UPLOAD_MEMORY at once), with a short line behind them.
+ * ponytail: buffers the whole object to hash and probe it, up to
+ * MAX_BUFFER_BYTES. The probes, XMP, C2PA and previews all read a Buffer;
+ * streaming means teaching them to read ranges. So uploads take turns by size
+ * (UPLOAD_MEMORY at once), with a short line behind them.
+ *
+ * A bigger file (onemate fork) is never held whole: it is hashed as a stream,
+ * copied in storage, read for metadata from its first HEAD_BYTES, and a
+ * video's frame is read by ffmpeg from storage (lib/core/previews.ts
+ * previewOfStored). It takes its turn weighing HEAD_BYTES.
+ *
+ * An upload in parts is joined here first (lib/storage.ts completeParts).
  */
 export async function finalizeUpload(caller: Caller, input: FinalizeInput): Promise<{ asset: Asset; deduped: boolean }> {
   if (uploads.full) throw new AssetError("rate_limited", "Busy taking uploads: try again in a moment");
-  const size = (await sizeOf(stagingKey(caller.project.id, input.token))) ?? 0;
-  return uploads.run(Math.min(size, MAX_UPLOAD_BYTES), () => promote(caller, input));
+  const staged = stagingKey(caller.project.id, input.token);
+  const size = (await sizeOf(staged)) ?? (await completeParts(staged)) ?? 0;
+  return uploads.run(size > MAX_BUFFER_BYTES ? HEAD_BYTES : size, () => promote(caller, input));
 }
+
+/** What is read of a file past MAX_BUFFER_BYTES for its metadata: the start, where cameras write it. */
+const HEAD_BYTES = 16 * 1024 * 1024;
 
 /** An SVG bigger than this is a drawing, not an icon: its colors aren't read. */
 const SVG_SCAN_BYTES = 1024 * 1024;
@@ -197,7 +225,7 @@ const MEDIA_TYPE = /^[A-Za-z0-9][\w.+-]*\/[A-Za-z0-9][\w.+-]*(?:\s*;[\x20-\x7e]*
 const safeMime = (mime: string) => (MEDIA_TYPE.test(mime) ? mime : "application/octet-stream");
 
 // ponytail: per process, and the bytes of the file only: probes and previews take more on top.
-const UPLOAD_MEMORY = 2 * MAX_UPLOAD_BYTES;
+const UPLOAD_MEMORY = 2 * MAX_BUFFER_BYTES;
 const uploads = gate(UPLOAD_MEMORY, 32);
 /**
  * URL imports fetch two at a time in a line of their own, outside `uploads`:
@@ -258,8 +286,10 @@ async function promote(caller: Caller, input: FinalizeInput): Promise<{ asset: A
   );
   if (input.parentAssetId) await mustExist(caller, input.parentAssetId, "parentAssetId");
 
-  const bytes = await getObject(staged);
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  // Past MAX_BUFFER_BYTES, `bytes` is only the file's start: hashed as a stream, copied in storage.
+  const streamed = size > MAX_BUFFER_BYTES;
+  const bytes = streamed ? await getHead(staged, HEAD_BYTES) : await getObject(staged);
+  const sha256 = streamed ? await hashObject(staged) : createHash("sha256").update(bytes).digest("hex");
 
   const existing = await bySha(ws, sha256);
   if (existing) {
@@ -285,17 +315,20 @@ async function promote(caller: Caller, input: FinalizeInput): Promise<{ asset: A
   await checkLimit(caller.project.organizationId, "storage", { adding: size });
   const limits = await limitsOf(caller.project.organizationId);
 
-  const mime = safeMime(fontMime(bytes) ?? input.mime);
+  const mime = safeMime((!streamed && fontMime(bytes)) || input.mime);
   // sharp reads markup as SVG whatever the declared type, and expands its
   // entities: a billion-laughs file of a few hundred bytes hangs it for
   // minutes. Refused before any probe or rendition reads it.
-  if (bytes.includes("<!ENTITY") && /^\s*</.test(bytes.subarray(0, 64).toString("utf8").replace(/^\uFEFF/, "")) && entityBomb(bytes.toString("utf8"))) {
+  if (!streamed && bytes.includes("<!ENTITY") && /^\s*</.test(bytes.subarray(0, 64).toString("utf8").replace(/^\uFEFF/, "")) && entityBomb(bytes.toString("utf8"))) {
     throw new AssetError("invalid", "This file's XML entities would expand past what can be read");
   }
   // Anything but a web image gets a look for what it can show as: a still, an
   // animation, an embed. Even one sharp probes: it reads HEIC's header, not its pixels.
-  const image = await probeImage(bytes);
-  const probe = isRenderable(mime)
+  // A file too big to read whole gets no sharp probe (nor renditions of its own): a video's frame, if anything.
+  const image = streamed ? null : await probeImage(bytes);
+  const probe = streamed
+    ? await previewOfStored(staged, bytes, mime)
+    : isRenderable(mime)
     ? // An SVG in one ink can be drawn in any color: an icon shows in the text's (lib/icons.ts).
       mime === "image/svg+xml" && bytes.byteLength <= SVG_SCAN_BYTES
       ? { ...image, mono: isMonochromeSvg(bytes.toString("utf8")) }
@@ -307,7 +340,7 @@ async function promote(caller: Caller, input: FinalizeInput): Promise<{ asset: A
   // Content Credentials say how it was made, unless the uploader says otherwise.
   const c2pa = readC2pa(bytes);
   // A font says what it may be used for: its file names its license, unless the uploader does (lib/rights.ts isDownloadable).
-  const named = mime.startsWith("font/") && !input.rights?.license ? fontLicense(bytes) : null;
+  const named = !streamed && mime.startsWith("font/") && !input.rights?.license ? fontLicense(bytes) : null;
   const rights = named ? { ...(input.rights ?? RightsInput.parse({})), license: named } : input.rights;
 
   // A version keeps what a person wrote about the one before, where the file says nothing.
@@ -320,7 +353,8 @@ async function promote(caller: Caller, input: FinalizeInput): Promise<{ asset: A
   // while the bytes travel. The key is the hash: a retry or a race writes the
   // same object. A transaction that fails after leaves an original no row
   // holds, which the sweep removes after its grace day.
-  await putObject(originalKey(sha256), bytes, mime);
+  const place = () => (streamed ? copyObject(staged, originalKey(sha256), mime, size) : putObject(originalKey(sha256), bytes, mime));
+  await place();
   const { row, purged } = await db.transaction(async (tx) => {
     // The bytes and the row that holds them land together: lib/core/sweep.ts
     // takes the same lock before it removes an original nothing holds, so
@@ -328,7 +362,7 @@ async function promote(caller: Caller, input: FinalizeInput): Promise<{ asset: A
     // just before (an old orphan of the same bytes, listed before our PUT):
     // then it goes back, under the lock. Rare, so the slow PUT is fine here.
     await tx.execute(sql`select pg_advisory_xact_lock(${BYTES_LOCK}, hashtext(${sha256}))`);
-    if ((await sizeOf(originalKey(sha256))) === null) await putObject(originalKey(sha256), bytes, mime);
+    if ((await sizeOf(originalKey(sha256))) === null) await place();
     // These bytes, deleted here before: that asset is gone for good, and this is a new one.
     const purged = await tx
       .delete(assets)
@@ -354,7 +388,7 @@ async function promote(caller: Caller, input: FinalizeInput): Promise<{ asset: A
         sha256,
         filename: input.filename,
         mime,
-        size: bytes.byteLength,
+        size,
         width: probe?.width ?? null,
         height: probe?.height ?? null,
         probe: probe ?? null,
