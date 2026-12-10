@@ -330,7 +330,10 @@ export async function describeCaller(caller: Caller, host?: string | null) {
       signUp,
       setupToken: signUp && !!env.SETUP_TOKEN,
       open: env.SIGNUP === "open",
-      oidc: oidc && { name: oidc.name },
+      // onemate fork: SSO_BUTTON_DOMAIN puts the organization's own provider on that button instead (components/sign-in.tsx).
+      oidc: env.SSO_BUTTON_DOMAIN
+        ? { name: env.SSO_BUTTON_NAME || `Single sign-on (${env.SSO_BUTTON_DOMAIN})`, domain: env.SSO_BUTTON_DOMAIN }
+        : oidc && { name: oidc.name },
       google,
       sso,
       anonymous,

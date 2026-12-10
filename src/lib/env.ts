@@ -175,6 +175,15 @@ const schema = z.object({
     }
   }),
   /**
+   * onemate fork: a sign-in button that goes straight to the organization's
+   * own provider (single sign-on) of this email domain, without the address
+   * typed first. It takes the place of the server's OIDC button, which makes
+   * accounts outside every organization. The provider still vouches for its
+   * own domain only. Unset: no button, as upstream.
+   */
+  SSO_BUTTON_DOMAIN: z.string().trim().toLowerCase().optional(),
+  SSO_BUTTON_NAME: z.string().trim().optional(),
+  /**
    * What a request without an API key or a session may do, once the first
    * account exists (before, nothing works). Unset: nothing. See lib/scopes.ts.
    */

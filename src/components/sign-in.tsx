@@ -342,7 +342,8 @@ export function AuthForm({
   mode: "in" | "up";
   /** Whether signing up is on offer at all. */
   signUp: boolean;
-  oidc: { name: string } | null;
+  /** The server's provider (OIDC_*), or with `domain` (onemate fork, SSO_BUTTON_DOMAIN) that domain's organization's own. */
+  oidc: { name: string; domain?: string } | null;
   /** "Continue with Google" (GOOGLE_*). */
   google?: boolean;
   /** Some organization signs its people in through its own provider: found by the email's domain. */
@@ -467,7 +468,11 @@ export function AuthForm({
     setError(null);
     leaveSetup();
     beforeSubmit?.();
-    const r = await authPost("sign-in/social", { provider: provider === "sso" ? "oidc" : provider, callbackURL, newUserCallbackURL: newUserURL, errorCallbackURL: errorURL });
+    const back = { callbackURL, newUserCallbackURL: newUserURL, errorCallbackURL: errorURL };
+    const r =
+      provider === "sso" && oidc?.domain
+        ? await authPost("sign-in/sso", { domain: oidc.domain, ...back })
+        : await authPost("sign-in/social", { provider: provider === "sso" ? "oidc" : provider, ...back });
     if (r.ok && r.data.url) return window.location.assign(r.data.url);
     setBusy(null);
     setError({ text: r.ok ? `${provider === "sso" ? "Single sign-on" : "Google"} isn't answering. Try again, or use your password.` : r.message });

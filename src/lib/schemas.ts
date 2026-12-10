@@ -1359,7 +1359,7 @@ export const Me = z.object({
     signUp: z.boolean().describe("Nobody has an account yet: the first one made is the admin of everything"),
     setupToken: z.boolean().describe("Making that first account takes the server's setup token (SETUP_TOKEN)"),
     open: z.boolean().describe("Anyone may make an account, and gets an organization of their own (SIGNUP=open)"),
-    oidc: z.object({ name: z.string() }).nullable().describe("Single sign-on, when configured"),
+    oidc: z.object({ name: z.string(), domain: z.string().optional().describe("onemate fork: the button goes to the organization's own provider of this domain (SSO_BUTTON_DOMAIN)") }).nullable().describe("Single sign-on, when configured"),
     google: z.boolean().describe("Sign-in with Google is on (GOOGLE_*)"),
     sso: z.boolean().describe("Some organization here signs its people in through its own provider: sign-in offers it by email domain"),
     anonymous: scope.describe("What a request without a key or a session may do"),
