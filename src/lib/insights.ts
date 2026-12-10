@@ -110,6 +110,7 @@ export const REASON: Record<string, string> = {
   channel: "Channel",
   model_release: "Model release",
   context: "Wrong variant",
+  not_released: "Not released",
   scope: "Beyond its key",
 };
 

@@ -1,11 +1,12 @@
 import { assetLink } from "@/lib/asset-url";
 import type { Caller } from "@/lib/core/access";
-import { currentVersion, getAsset, type Asset } from "@/lib/core/assets";
+import { currentVersion, getAsset, shareGate, type Asset } from "@/lib/core/assets";
 import { listRules } from "@/lib/core/brand";
 import { AssetError } from "@/lib/core/errors";
 import { record, who } from "@/lib/core/events";
 import { env } from "@/lib/env";
 import type { Surface } from "@/lib/insights";
+import { releaseReason } from "@/lib/release";
 import { rightsReasons, today, type Reason, type Use } from "@/lib/rights";
 
 /**
@@ -68,6 +69,9 @@ export async function checkUse(caller: Caller, { asset: id, context, brand, ...u
   }
 
   reasons.push(...rightsReasons(asset.rights, { ...use, date }));
+  // onemate fork (lib/release.ts): outside use needs the release field's value, as share links and portals do.
+  const unreleased = releaseReason(asset, shareGate, use.channel);
+  if (unreleased) reasons.push(unreleased);
 
   if (context) {
     // Rules whose default points at this asset, and the variant they have for this context.

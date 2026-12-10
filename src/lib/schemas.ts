@@ -1252,7 +1252,7 @@ export const CheckResult = z.object({
   reasons: z
     .array(
       z.object({
-        code: z.enum(["not_approved", "deleted", "archived", "superseded", "embargoed", "expired", "territory", "channel", "model_release", "context"]),
+        code: z.enum(["not_approved", "deleted", "archived", "superseded", "embargoed", "expired", "territory", "channel", "model_release", "context", "not_released"]),
         message: z.string(),
         blocking: z.boolean().describe("false: go ahead, but know this"),
       }),

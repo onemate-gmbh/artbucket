@@ -35,3 +35,20 @@ export function released(a: Valued, gate: ReleaseGate): boolean {
   const v = effective(a, gate.field);
   return typeof v === "string" && gate.values.includes(v);
 }
+
+/** Channels that stay inside: an unreleased asset may be used there. */
+export const INSIDE_CHANNELS = ["intern", "internal"];
+
+/**
+ * onemate fork: the use check (lib/core/check.ts) weighs the same gate. Unreleased and
+ * used outside: refused. No channel given: a warning, so the caller learns to say it.
+ */
+export function releaseReason(a: Valued, gate: ReleaseGate, channel: string | undefined) {
+  if (!gate || released(a, gate)) return null;
+  if (channel && INSIDE_CHANNELS.includes(channel.toLowerCase())) return null;
+  const v = effective(a, gate.field);
+  const why = `Not released for use outside (${gate.field}: ${typeof v === "string" && v ? v : "not set"})`;
+  return channel
+    ? { code: "not_released" as const, blocking: true, message: `${why}; ask whoever releases assets first` }
+    : { code: "not_released" as const, blocking: false, message: `${why}: inside only. Give the channel to settle it` };
+}
