@@ -175,7 +175,7 @@ export function EmailPanel({ me, setting }: { me: Me; setting: EmailSetting }) {
                 data-lpignore="true"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder={setting.secrets.apiKey ? "Saved. Leave blank to keep it" : "Paste it here"}
+                placeholder={setting.secrets.apiKey ? "Saved. Leave blank to keep it" : (p.keyFormat ?? "Paste it here")}
                 maxLength={500}
               />
               <Hint text={hint("apiKey")}>Encrypted, never shown again.</Hint>
