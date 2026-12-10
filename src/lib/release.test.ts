@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { released, releaseGate } from "./release.ts";
+import { released, releaseGate, releaseReason } from "./release.ts";
 
 const gate = releaseGate("freigabe", "freigegeben");
 
@@ -28,4 +28,18 @@ test("values are a trimmed list; a field without values lets nothing out", () =>
   assert.deepEqual(releaseGate("freigabe", " freigegeben , extern ")?.values, ["freigegeben", "extern"]);
   assert.equal(released({ fields: { freigabe: "extern" } }, releaseGate("freigabe", "freigegeben,extern")), true);
   assert.equal(released({ fields: { freigabe: "freigegeben" } }, releaseGate("freigabe", "")), false);
+});
+
+test("the use check: unreleased is inside only, released goes anywhere", () => {
+  assert.equal(releaseReason({ fields: { freigabe: "freigegeben" } }, gate, "paid-social"), null);
+  assert.equal(releaseReason({ fields: { freigabe: "intern" } }, gate, "intern"), null);
+  assert.equal(releaseReason({ fields: { freigabe: "intern" } }, gate, "Internal"), null);
+  const out = releaseReason({ fields: { freigabe: "intern" } }, gate, "web");
+  assert.equal(out?.code, "not_released");
+  assert.equal(out?.blocking, true);
+  assert.match(out!.message, /freigabe: intern/);
+  const none = releaseReason({ inherited: { freigabe: "zurückgezogen" } }, gate, undefined);
+  assert.equal(none?.blocking, false);
+  assert.match(releaseReason({}, gate, "web")!.message, /not set/);
+  assert.equal(releaseReason({ fields: { freigabe: "intern" } }, null, "web"), null);
 });

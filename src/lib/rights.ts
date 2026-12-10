@@ -110,7 +110,8 @@ export type ReasonCode =
   | "territory"
   | "channel"
   | "model_release"
-  | "context";
+  | "context"
+  | "not_released";
 
 /** Why a use is refused (`blocking`), or what to know before going ahead. */
 export type Reason = { code: ReasonCode; message: string; blocking: boolean };

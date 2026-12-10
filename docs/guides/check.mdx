@@ -25,6 +25,11 @@ last day, outside its territories or channels; one with people and no model
 release, outside `editorial`; and, with a `context`, a default asset where the
 brand has a variant for that context, suggesting the variant.
 
+onemate fork: with `SHARE_RELEASE_FIELD` set, it also refuses an asset that
+isn't released (the field's value is not one of `SHARE_RELEASE_VALUES`) for
+any channel but `intern`/`internal`, code `not_released`; without a channel
+that is a warning.
+
 A restriction the use says nothing about is a reason that doesn't block: give
 the `territory` and `channel` to settle it. `date` defaults to today.
 
