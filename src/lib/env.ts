@@ -3,6 +3,7 @@ import { trustedProxies } from "@/lib/client-ip";
 import { EMAIL_PROVIDERS } from "@/lib/email";
 import { limitsFromEnv, organizationsFromEnv } from "@/lib/limits";
 import { parseAnonymous } from "@/lib/scopes";
+import { parseSsoJoinScope } from "@/lib/sso-join";
 
 const schema = z.object({
   DATABASE_URL: z.string().min(1),
@@ -160,6 +161,19 @@ const schema = z.object({
    */
   SHARE_RELEASE_FIELD: z.string().optional(),
   SHARE_RELEASE_VALUES: z.string().optional(),
+  /**
+   * onemate fork (lib/sso-join.ts): the role on the landing project of someone
+   * the organization's single sign-on lets in for the first time: read,
+   * propose or write, never admin. Unset: read, as upstream.
+   */
+  SSO_JOIN_SCOPE: z.string().optional().transform((v, ctx) => {
+    try {
+      return parseSsoJoinScope(v);
+    } catch (e) {
+      ctx.addIssue({ code: "custom", message: (e as Error).message });
+      return z.NEVER;
+    }
+  }),
   /**
    * What a request without an API key or a session may do, once the first
    * account exists (before, nothing works). Unset: nothing. See lib/scopes.ts.

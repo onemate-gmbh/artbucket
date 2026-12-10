@@ -13,6 +13,7 @@ import { freeMail } from "@/lib/free-mail";
 import { challengeName, hostname } from "@/lib/portal";
 import { lockedBy } from "@/lib/settings";
 import { bareDomain, domainsOf } from "@/lib/sso";
+import type { SsoJoinScope } from "@/lib/sso-join";
 
 /**
  * The domains an organization's people have their email at, each proved by a
@@ -164,9 +165,10 @@ export async function landingIn(organizationId: string, projectId: string | null
  * project (or the organization's oldest), never the whole organization, so
  * an agency that opens a client's domain opens that client's project and no
  * other. Nothing for someone with a grant there already: an admin placed
- * them. The project they landed in, if they did.
+ * them. The project they landed in, if they did. onemate fork: single sign-on
+ * may pass a higher scope (SSO_JOIN_SCOPE, lib/sso-join.ts), never admin.
  */
-export async function joinAt(userId: string, organizationId: string, projectId: string | null) {
+export async function joinAt(userId: string, organizationId: string, projectId: string | null, scope: SsoJoinScope = "read") {
   const [inside] = await db
     .select({ id: grants.id })
     .from(grants)
@@ -182,7 +184,7 @@ export async function joinAt(userId: string, organizationId: string, projectId: 
   if (!ws) return null;
   const added = await db
     .insert(grants)
-    .values({ userId, organizationId, projectId: ws.id, resource: "project", resourceId: ws.id, scope: "read" })
+    .values({ userId, organizationId, projectId: ws.id, resource: "project", resourceId: ws.id, scope })
     .onConflictDoNothing()
     .returning({ id: grants.id });
   return added.length ? ws.id : null;

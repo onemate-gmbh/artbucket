@@ -219,11 +219,16 @@ export async function ssoAt(email: string) {
   return rows.sort((a, b) => b.domain.length - a.domain.length)[0] ?? null;
 }
 
-/** Someone the organization's provider signed in: a member from now on, able to read its landing project, unless they already had a grant there. */
+/**
+ * Someone the organization's provider signed in: a member from now on, able to
+ * read its landing project (onemate fork: at SSO_JOIN_SCOPE, lib/sso-join.ts),
+ * unless they already had a grant there.
+ */
 export async function joinThroughSso(user: { id: string; name: string; email: string }, providerId: string) {
   const row = await providerFor(providerId, user.email);
   if (!row) return;
   const organizationId = row.organizationId;
-  const projectId = await joinAt(user.id, organizationId, row.projectId);
-  if (projectId) await recordAudit({ actor: user.name || user.email, user }, "sso.joined", user.email, { scope: "read" }, { organizationId, projectId });
+  const scope = env.SSO_JOIN_SCOPE;
+  const projectId = await joinAt(user.id, organizationId, row.projectId, scope);
+  if (projectId) await recordAudit({ actor: user.name || user.email, user }, "sso.joined", user.email, { scope }, { organizationId, projectId });
 }
