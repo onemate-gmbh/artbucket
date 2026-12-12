@@ -94,13 +94,16 @@ test("an upload past the limit says so in MB or GB, not bytes", () => {
   assert.equal(tooLargeToUpload(6.2 * 1024 ** 3), "Files up to 5.0 GB; this one is 6.2 GB");
   // The API takes more, in parts.
   assert.equal(tooLargeToUpload(6.2 * 1024 ** 3, MAX_UPLOAD_BYTES), null);
-  assert.equal(tooLargeToUpload(51 * 1024 ** 3, MAX_UPLOAD_BYTES), "Files up to 50.0 GB; this one is 51.0 GB");
+  assert.equal(tooLargeToUpload(54_091_434_793, MAX_UPLOAD_BYTES), null);
+  assert.equal(tooLargeToUpload(101 * 1024 ** 3, MAX_UPLOAD_BYTES), "Files up to 100 GB; this one is 101 GB");
 });
 
 test("a file past one PUT goes up in parts of 512 MiB, within S3's 10,000", () => {
   assert.equal(partSize(15 * 1024 ** 3), MAX_BUFFER_BYTES);
   assert.equal(Math.ceil((15 * 1024 ** 3) / partSize(15 * 1024 ** 3)), 30);
-  assert.ok(Math.ceil(MAX_UPLOAD_BYTES / partSize(MAX_UPLOAD_BYTES)) <= 10_000);
+  assert.equal(MAX_UPLOAD_BYTES, 107_374_182_400);
+  assert.equal(partSize(MAX_UPLOAD_BYTES), MAX_BUFFER_BYTES);
+  assert.equal(Math.ceil(MAX_UPLOAD_BYTES / partSize(MAX_UPLOAD_BYTES)), 200);
   assert.ok(Math.ceil((10 * 1024 ** 4) / partSize(10 * 1024 ** 4)) <= 10_000);
   assert.equal(partSize(10 * 1024 ** 4) % 1024 ** 2, 0);
 });

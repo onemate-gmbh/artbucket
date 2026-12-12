@@ -60,7 +60,7 @@
                   "size": {
                     "type": "integer",
                     "exclusiveMinimum": 0,
-                    "maximum": 53687091200
+                    "maximum": 107374182400
                   }
                 },
                 "required": [
@@ -49184,7 +49184,7 @@
                   "size": {
                     "type": "integer",
                     "exclusiveMinimum": 0,
-                    "maximum": 53687091200
+                    "maximum": 107374182400
                   }
                 },
                 "required": [

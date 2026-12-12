@@ -99,7 +99,7 @@ export function formatBytes(n: number): string {
  * Finalize reads a file whole only up to MAX_BUFFER_BYTES; a bigger one is
  * hashed as a stream and copied in storage, never held in memory.
  */
-export const MAX_UPLOAD_BYTES = 50 * 1024 ** 3;
+export const MAX_UPLOAD_BYTES = 100 * 1024 ** 3;
 /** One signed PUT: S3's own limit for a single write. A browser upload is one PUT, so this is its limit. */
 export const MAX_PUT_BYTES = 5 * 1024 ** 3;
 /** What finalize reads into memory to hash, probe and preview; past it, a file is streamed. */
